@@ -124,3 +124,7 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# WireGuard Manager specific
+server.log
+demo_app.py

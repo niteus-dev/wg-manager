@@ -220,6 +220,18 @@ def remove_client(name):
         return redirect(url_for("routes.index"))  # Исправлено
     return "Client not found", 404
 
+@routes.route("/client/<name>/suspend", methods=["POST"])
+def web_suspend_client(name):
+    if suspend_client(name):
+        return redirect(url_for("routes.index"))
+    return "Client not found", 404
+
+@routes.route("/client/<name>/unsuspend", methods=["POST"])
+def web_unsuspend_client(name):
+    if unsuspend_client(name):
+        return redirect(url_for("routes.index"))
+    return "Client not found", 404
+
 @routes.route("/api/client/<client_name>/suspend", methods=["POST"])
 @require_api_auth
 def api_suspend_client(client_name):
