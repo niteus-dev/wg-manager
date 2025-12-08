@@ -2,6 +2,12 @@ import os
 from utils import run_command, generate_keypair
 import config
 import subprocess
+import fcntl
+import time
+import threading
+
+# Глобальная блокировка для предотвращения race condition при создании клиентов
+_client_creation_lock = threading.Lock()
 
 def generate_unique_ip():
     used_ips = set()
@@ -23,27 +29,34 @@ def generate_unique_ip():
 def add_client(name):
     print(f"[DEBUG] Добавление клиента: {name}")
     
-    if not os.path.exists(config.CLIENTS_DIR):
-        print(f"[DEBUG] Папка {config.CLIENTS_DIR} не существует, создаём...")
-        os.makedirs(config.CLIENTS_DIR)
+    # Используем блокировку для предотвращения race condition
+    with _client_creation_lock:
+        # Проверяем, не существует ли уже клиент с таким именем
+        client_config_path = os.path.join(config.CLIENTS_DIR, f"{name}.conf")
+        if os.path.exists(client_config_path):
+            raise Exception(f"Client with name '{name}' already exists")
+        
+        if not os.path.exists(config.CLIENTS_DIR):
+            print(f"[DEBUG] Папка {config.CLIENTS_DIR} не существует, создаём...")
+            os.makedirs(config.CLIENTS_DIR)
 
-    print("[DEBUG] Генерация ключей клиента...")
-    client_private_key, client_public_key = generate_keypair()
-    print(f"[DEBUG] PrivateKey: {client_private_key[:10]}..., PublicKey: {client_public_key[:10]}...")
+        print("[DEBUG] Генерация ключей клиента...")
+        client_private_key, client_public_key = generate_keypair()
+        print(f"[DEBUG] PrivateKey: {client_private_key[:10]}..., PublicKey: {client_public_key[:10]}...")
 
-    print("[DEBUG] Генерация PresharedKey...")
-    preshared_key = run_command(["wg", "genpsk"])
-    print(f"[DEBUG] PresharedKey: {preshared_key[:10]}...")
+        print("[DEBUG] Генерация PresharedKey...")
+        preshared_key = run_command(["wg", "genpsk"])
+        print(f"[DEBUG] PresharedKey: {preshared_key[:10]}...")
 
-    print("[DEBUG] Генерация уникального IP-адреса...")
-    client_ip = generate_unique_ip()
-    print(f"[DEBUG] Назначен IP: {client_ip}")
+        print("[DEBUG] Генерация уникального IP-адреса...")
+        client_ip = generate_unique_ip()
+        print(f"[DEBUG] Назначен IP: {client_ip}")
 
-    print("[DEBUG] Получение публичного ключа сервера...")
-    server_public_key = run_command(["wg", "show", config.WG_INTERFACE, "public-key"])
-    print(f"[DEBUG] Server PublicKey: {server_public_key[:10]}...")
+        print("[DEBUG] Получение публичного ключа сервера...")
+        server_public_key = run_command(["wg", "show", config.WG_INTERFACE, "public-key"])
+        print(f"[DEBUG] Server PublicKey: {server_public_key[:10]}...")
 
-    client_config = f"""[Interface]
+        client_config = f"""[Interface]
 PrivateKey = {client_private_key}
 Address = {client_ip}
 
@@ -55,35 +68,34 @@ AllowedIPs = {config.SERVER_IP}/32
 PersistentKeepalive = 25
 """
 
-    client_config_path = os.path.join(config.CLIENTS_DIR, f"{name}.conf")
-    print(f"[DEBUG] Сохраняем конфигурацию клиента в {client_config_path}")
-    with open(client_config_path, "w") as f:
-        f.write(client_config)
+        print(f"[DEBUG] Сохраняем конфигурацию клиента в {client_config_path}")
+        with open(client_config_path, "w") as f:
+            f.write(client_config)
 
-    print(f"[DEBUG] Добавляем клиента в конфигурацию WireGuard...")
+        print(f"[DEBUG] Добавляем клиента в конфигурацию WireGuard...")
 
-    command = [
-        "wg", "set", config.WG_INTERFACE,
-        "peer", client_public_key,
-        "preshared-key", "/dev/stdin",
-        "allowed-ips", client_ip.split('/')[0]
-    ]
+        command = [
+            "wg", "set", config.WG_INTERFACE,
+            "peer", client_public_key,
+            "preshared-key", "/dev/stdin",
+            "allowed-ips", client_ip.split('/')[0]
+        ]
 
-    print(f"[DEBUG] Команда для добавления клиента:")
-    print(f"        wg set {config.WG_INTERFACE} peer {client_public_key}")
-    print(f"        preshared-key: (через stdin)")
-    print(f"        allowed-ips: {client_ip.split('/')[0]}")
+        print(f"[DEBUG] Команда для добавления клиента:")
+        print(f"        wg set {config.WG_INTERFACE} peer {client_public_key}")
+        print(f"        preshared-key: (через stdin)")
+        print(f"        allowed-ips: {client_ip.split('/')[0]}")
 
-    print(f"[DEBUG] Выполняем команду: {' '.join(command)}")
-    result = run_command(command, input_data=preshared_key) 
-    print(f"[DEBUG] Результат выполнения wg set: {result}")
+        print(f"[DEBUG] Выполняем команду: {' '.join(command)}")
+        result = run_command(command, input_data=preshared_key) 
+        print(f"[DEBUG] Результат выполнения wg set: {result}")
 
-    print(f"[DEBUG] Сохраняем конфигурацию WireGuard...")
-    save_result = run_command(["wg-quick", "save", config.WG_INTERFACE])
-    print(f"[DEBUG] Результат сохранения конфигурации: {save_result}")
+        print(f"[DEBUG] Сохраняем конфигурацию WireGuard...")
+        save_result = run_command(["wg-quick", "save", config.WG_INTERFACE])
+        print(f"[DEBUG] Результат сохранения конфигурации: {save_result}")
 
-    print(f"[DEBUG] Клиент {name} успешно добавлен.")
-    return client_config
+        print(f"[DEBUG] Клиент {name} успешно добавлен.")
+        return client_config
 
 
 
