@@ -207,6 +207,16 @@ def get_client_config(client_name):
         return jsonify({"name": client_name, "config": config_data})
     return jsonify({"error": "Client not found"}), 404
 
+@routes.route("/web/client/<client_name>")
+def get_client_config_web(client_name):
+    """Получение конфигурации клиента для веб-интерфейса (использует PocketID авторизацию)"""
+    client_config_path = os.path.join(config.CLIENTS_DIR, f"{client_name}.conf")
+    if os.path.exists(client_config_path):
+        with open(client_config_path, "r") as f:
+            config_data = f.read()
+        return jsonify({"name": client_name, "config": config_data})
+    return jsonify({"error": "Client not found"}), 404
+
 @routes.route("/client/<client_name>")
 def view_client(client_name):
     client_config_path = os.path.join(config.CLIENTS_DIR, f"{client_name}.conf")
