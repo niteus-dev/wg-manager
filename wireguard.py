@@ -5,26 +5,31 @@ import subprocess
 import fcntl
 import time
 import threading
+import ipaddress
 
 # Глобальная блокировка для предотвращения race condition при создании клиентов
 _client_creation_lock = threading.Lock()
 
 def generate_unique_ip():
+    """Генерирует уникальный IP адрес для клиента в рамках сети из config.NETWORK_CIDR"""
     used_ips = set()
     for client in list_clients_with_ips():
         used_ips.add(client["ip"])
 
-    server_ip = "10.80.0.1"
+    # Парсим сеть из конфигурации
+    network = ipaddress.IPv4Network(config.NETWORK_CIDR, strict=False)
+    server_ip = config.SERVER_IP
+    
+    # Перебираем все возможные IP адреса в сети
+    for ip in network.hosts():
+        ip_str = str(ip)
+        if ip_str == server_ip:
+            continue  # пропускаем IP сервера
+        if ip_str not in used_ips:
+            # Возвращаем IP с маской подсети из конфигурации
+            return f"{ip_str}/{network.prefixlen}"
 
-    for i in range(0, 4):  # 3-й октет: 0–3
-        for j in range(1, 255):  # 4-й октет: 1–254
-            ip = f"10.80.{i}.{j}"
-            if ip == server_ip:
-                continue  # пропускаем IP сервера
-            if ip not in used_ips:
-                return ip + "/22"
-
-    raise Exception("No available IPs left in 10.80.0.0/22")
+    raise Exception(f"No available IPs left in {config.NETWORK_CIDR}")
 
 def add_client(name):
     print(f"[DEBUG] Добавление клиента: {name}")

@@ -116,7 +116,7 @@
 
         $(".view-config").click(function() {
             var clientName = $(this).data("name");
-            $.get("/api/client/" + clientName, function(data) {
+            $.get("/web/client/" + clientName, function(data) {
                 if (data.config) {
                     $("#configModalLabel").text("Config for: " + data.name);
                     $("#configContent").text(data.config);
@@ -124,6 +124,8 @@
                 } else {
                     alert("Client not found.");
                 }
+            }).fail(function() {
+                alert("Error loading client configuration.");
             });
         });
 
