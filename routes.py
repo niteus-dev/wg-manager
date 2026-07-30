@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify, send_file, render_template, redirect, url_for, session, abort, g
 import os
 import requests
+import secrets
 from urllib.parse import urlencode
 from wireguard import add_client, list_clients_with_ips, delete_client, suspend_client, unsuspend_client
 import config
@@ -23,7 +24,7 @@ def require_api_auth(f):
         # Если API авторизация отключена, пропускаем проверку
         if not config.API_AUTH_ENABLED:
             return f(*args, **kwargs)
-        
+
         auth = request.authorization
         if not auth or not (auth.username == config.API_USERNAME and auth.password == config.API_PASSWORD):
             return Response(
@@ -40,15 +41,15 @@ def check_auth():
     # Если авторизация отключена, пропускаем проверку
     if not config.AUTH_ENABLED:
         return None
-    
+
     # Разрешаем доступ к маршрутам авторизации без проверки
     allowed_routes = ['routes.login', 'routes.callback', 'static']
     if request.endpoint in allowed_routes:
         return None
-    
+
     # Проверяем, является ли запрос API запросом (по заголовкам или пути)
     is_api_request = request.path.startswith('/api/') or request.is_json
-    
+
     # Если это API запрос, проверяем API авторизацию
     if is_api_request:
         if config.API_AUTH_ENABLED:
@@ -60,11 +61,11 @@ def check_auth():
                     {'WWW-Authenticate': 'Basic realm="Login Required"'}
                 )
         return None
-    
+
     # Для не-API запросов проверяем PocketID авторизацию
     if 'user' not in session:
         return redirect(url_for('routes.login'))
-    
+
     return None
 
 # Маршрут для входа через PocketID
@@ -73,15 +74,22 @@ def login():
     # Если авторизация отключена, перенаправляем на главную
     if not config.AUTH_ENABLED:
         return redirect(url_for('routes.index'))
-    
+
+    # Генерируем state с достаточной энтропией и кладём в серверную сессию.
+    # Pocket ID после обновления требует state длиной от 8 символов и
+    # непустой — без этого будет invalid_state на /callback.
+    state = secrets.token_urlsafe(24)  # ~32 символа в base64url
+    session['oauth_state'] = state
+
     # Формируем параметры для авторизации через PocketID
     params = {
         'client_id': config.CLIENT_ID,
         'redirect_uri': config.REDIRECT_URI,
         'response_type': 'code',
-        'scope': 'openid profile email'
+        'scope': 'openid profile email',
+        'state': state
     }
-    
+
     # Перенаправляем пользователя на страницу авторизации PocketID
     auth_url = f"{config.AUTH_URL}?{urlencode(params)}"
     return redirect(auth_url)
@@ -92,12 +100,25 @@ def callback():
     # Если авторизация отключена, перенаправляем на главную
     if not config.AUTH_ENABLED:
         return redirect(url_for('routes.index'))
-    
+
+    # Pocket ID может вернуть ошибку прямо в query-параметрах
+    # (например, invalid_state, access_denied и т.п.)
+    error = request.args.get('error')
+    if error:
+        error_description = request.args.get('error_description', '')
+        return f"OIDC error: {error} — {error_description}", 400
+
+    # Сверяем state с тем, что сохранили в сессии на /login
+    returned_state = request.args.get('state')
+    saved_state = session.pop('oauth_state', None)
+    if not saved_state or not returned_state or returned_state != saved_state:
+        return "Invalid or missing state (возможно, истекла сессия входа, попробуйте войти заново)", 400
+
     # Получаем код авторизации из параметров запроса
     code = request.args.get('code')
     if not code:
         return "Authorization code not provided", 400
-    
+
     # Обмениваем код на токен доступа
     token_data = {
         'grant_type': 'authorization_code',
@@ -106,29 +127,29 @@ def callback():
         'redirect_uri': config.REDIRECT_URI,
         'code': code
     }
-    
+
     try:
         # Отправляем запрос на получение токена
         token_response = requests.post(config.TOKEN_URL, data=token_data)
         token_response.raise_for_status()
         token_info = token_response.json()
-        
+
         # Получаем информацию о пользователе
         headers = {'Authorization': f"Bearer {token_info['access_token']}"}
         user_response = requests.get(config.USERINFO_URL, headers=headers)
         user_response.raise_for_status()
         user_info = user_response.json()
-        
+
         # Сохраняем информацию о пользователе в сессии
         session['user'] = {
             'id': user_info.get('sub'),
             'name': user_info.get('name'),
             'email': user_info.get('email')
         }
-        
+
         # Перенаправляем на главную страницу
         return redirect(url_for('routes.index'))
-        
+
     except requests.RequestException as e:
         return f"Error during authentication: {str(e)}", 500
     except KeyError as e:
@@ -178,7 +199,7 @@ def index():
         total_pages=total_pages,  # новое
         search_query=search_query
     )
-    
+
 
 @routes.route("/api/clients", methods=["GET"])
 @require_api_auth

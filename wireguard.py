@@ -105,18 +105,78 @@ PersistentKeepalive = 25
 
 
 
+def get_wireguard_stats():
+    """Получает статистику из wg show wg0"""
+    try:
+        output = run_command(["wg", "show", "wg0", "dump"])
+        stats = {}
+        for line in output.strip().split("\n"):
+            if line and not line.startswith("#"):
+                parts = line.split("\t")
+                if len(parts) >= 8:
+                    public_key = parts[0]
+                    rx_bytes = int(parts[4]) if parts[4] else 0
+                    tx_bytes = int(parts[5]) if parts[5] else 0
+                    last_handshake = parts[6] if parts[6] else ""
+                    stats[public_key] = {
+                        "rx_bytes": rx_bytes,
+                        "tx_bytes": tx_bytes,
+                        "last_handshake": last_handshake
+                    }
+        return stats
+    except Exception as e:
+        print(f"Error getting wireguard stats: {e}")
+        return {}
+
 def list_clients_with_ips():
     clients = []
+    wireguard_stats = get_wireguard_stats()
+    
     for filename in os.listdir(config.CLIENTS_DIR):
         if filename.endswith(".conf"):
             name = filename.replace(".conf", "")
             ip = None
+            public_key = None
+            
             with open(os.path.join(config.CLIENTS_DIR, filename), "r") as f:
                 for line in f:
                     if line.startswith("Address"):
                         ip = line.split(" = ")[1].strip().split("/")[0]
-                        break
-            clients.append({"name": name, "ip": ip})
+                    elif line.startswith("[Peer]"):
+                        # Следующая строка будет PublicKey
+                        pass
+                    elif line.startswith("PublicKey"):
+                        public_key = line.split(" = ")[1].strip()
+            
+            # Получаем статистику для этого клиента
+            stats = wireguard_stats.get(public_key, {}) if public_key else {}
+            
+            # Определяем статус активности
+            is_active = public_key in wireguard_stats
+            
+            # Форматируем байты в читаемый вид
+            rx_bytes = stats.get("rx_bytes", 0)
+            tx_bytes = stats.get("tx_bytes", 0)
+            
+            def format_bytes(b):
+                if b >= 1024 * 1024 * 1024:
+                    return f"{b / (1024 * 1024 * 1024):.2f} GB"
+                elif b >= 1024 * 1024:
+                    return f"{b / (1024 * 1024):.2f} MB"
+                elif b >= 1024:
+                    return f"{b / 1024:.2f} KB"
+                else:
+                    return f"{b} B"
+            
+            clients.append({
+                "name": name,
+                "ip": ip,
+                "is_active": is_active,
+                "rx_bytes": rx_bytes,
+                "tx_bytes": tx_bytes,
+                "rx_formatted": format_bytes(rx_bytes),
+                "tx_formatted": format_bytes(tx_bytes)
+            })
     return clients
 
 def delete_client(name):
